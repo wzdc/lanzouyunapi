@@ -2,8 +2,8 @@
 /*
  * @package lanzouyunapi
  * @author wzdc
- * @version 1.3.65
- * @Date 2026-10-03
+ * @version 1.3.66
+ * @Date 2026-11-28
  * @link https://github.com/wzdc/lanzouyunapi
  */
 
@@ -81,8 +81,7 @@ function mobile() {
         $url = preg_match("/(?<=')\?.+(?=')/",$js,$url) ? $url[0] : null;
     }
     
-    preg_match("/<\/div><\/div>(.+)<\/div>/",$data,$error);
-    $error = strip_tags($error[1]);
+    if(preg_match("/<\/div><\/div>(.+)<\/div>/",$data,$error)) $error = strip_tags($error[1]);
     if(!$error) $error = "获取失败";
     if(!$js) exit(response(501,$error,null));
     $fileinfo = preg_match('/<meta\s+name=["\']description["\']\s+content=["\'](.*?)["\']/',$data,$fileinfo) ? $fileinfo[1] : "";
@@ -134,13 +133,11 @@ function pc() {
     $data = preg_replace('/<!--.*?-->/s', '', request("https://www.lanzouf.com/$id","GET",null,$desktopua,"data",$ch));
     if(!$data) exit(response(500,"获取失败",null));
     $js = preg_match_all('/<script\b[^>]*>(.*?)<\/script>/is', $data, $js) ? trim(implode("\n", $js[1])) : "";
-    preg_match("/<\/div><\/div>(.+)<\/div>/",$data,$error);
-    $error = strip_tags($error[1]);
+    if(preg_match("/<\/div><\/div>(.+)<\/div>/",$data,$error)) $error = strip_tags($error[1]);
     if(!$error) $error = "获取失败";
     if(strpos($js,"/filemoreajax.php")) exit(folder($data,$js)); // 是否为文件夹
-    if(preg_match('/<iframe\b[^>]* src="(.+?)"/',$data,$src)) { // 无密码
-        $data2 = request("https://www.lanzouf.com".$src[1],"GET",null,$desktopua,"data",$ch);
-        $js = preg_match('/https?:\/\/waf\.woozooo\.com\/pc\/.+\.js/',$data2,$jsurl) ? request($jsurl[0],"GET",null,$desktopua,"data") : $data2;
+    if(preg_match('/<iframe\b[^>]* src="(.+?)"/',$data,$src)) {
+        $js = request("https://www.lanzouf.com".$src[1],"GET",null,$desktopua,"data",$ch);
     }
     if(!$js) exit(response(501,$error,null));
     $fileinfo = preg_match('/<meta\s+name=["\']description["\']\s+content=["\'](.*?)["\']/',$data,$fileinfo) ? $fileinfo[1] : "";
@@ -359,8 +356,8 @@ function arrayToXml($arr, $dom = null, $parentNode = null)
 // 获取直链
 function e($info) {
 	global $config,$cachekey,$desktopua,$mobileua,$cookie;
-	$cookie .= "down_ip=1";
 	$ch = curl_init();
+	$cookie .= "down_ip=1";
 	$requestpc = request($info["url"],"GET",null,$desktopua,"all",$ch);
 	$url = $requestpc["info"]["redirect_url"];
 
@@ -461,7 +458,8 @@ function request($url, $method = 'GET', $postdata = array(), $ua = null,$respons
     $headers[]  =  "Accept-Language: zh-CN;q=0.9,zh-HK;q=0.8,zh-TW;q=0.7";
     $headers[]  =  "Cache-Control: max-age=0";
     $headers[]  =  "Connection: keep-alive";
-    $headers[]  =  "X-Forwarded-For: 0.0.0.0";
+    $headers[]  =  "X-Forwarded-For: 118.31.212.253";
+    
     
     if(!$curl) $curl = curl_init();
 
@@ -491,7 +489,6 @@ function request($url, $method = 'GET', $postdata = array(), $ua = null,$respons
 
 // 获取链接
 function geturl($data,$info,$error,$pw,$ua) {
-    global $ch;
     
     // 去除JavaScript注释
     $pattern = '/("(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|`(?:[^`\\\\]|\\\\.)*`)|\/\*[\s\S]*?\*\/|\/\/.*/';
@@ -501,10 +498,6 @@ function geturl($data,$info,$error,$pw,$ua) {
         }
         return '';
     }, $data);
-    
-    // 获取文件ID
-    $fileid = preg_match("/(?<=file=)\d+/", $data,$fileid) ? (int)$fileid[0] : null;
-    $info = array("fid" => $fileid) + $info;
 
     // 密码文件检测
     if(strpos($data,"document.getElementById('pwd').value;") && !$pw) {
@@ -512,15 +505,35 @@ function geturl($data,$info,$error,$pw,$ua) {
         exit(response(401,"请输入密码",$info)); 
     }
     
-    if(preg_match("/(?<=')[\w]{50,}+(?=')/",$data,$sign)) {
-        $sign = $sign[0];
-    } else {
+    // 获取签名和链接
+    if(!(preg_match("/(?<=')[\w]{50,}+(?=')/",$data,$sign) && preg_match("/https?:\/\/[\w.]+\/ajax(?:m|file)\.php\?file=(\d+)/",$data,$ajaxm))) {
         exit(response(501,$error,null));
     }
     
     // 获取链接
+    $info = array("fid" => $ajaxm[1]) + $info;
     $websignkey = preg_match("/(?<=')(?!=|post|sign|json)[a-zA-Z0-9]{4}(?=')/", $data, $websignkey) ? $websignkey[0] : "";
-    $json = json_decode(request("https://apifile.woozooo.com/ajaxfile.php?file=$fileid","post",array('action' => 'downprocess', 'sign' => $sign, 'p' => $pw, 'websign' => 2, 'websignkey' => $websignkey, 'kd' => 1, 'ves' => 1),$ua,"data",$ch),true); // POST请求API获取下载地址
+    
+    // POST请求API获取下载地址
+    $json = json_decode(
+        request(
+            $ajaxm[0],
+            "post",
+            array(
+                'action'    => 'downprocess',
+                'sign'      => $sign[0],
+                'p'         => $pw,
+                'websign'   => 2,
+                'websignkey'=> $websignkey,
+                'kd'        => 1,
+                'ves'       => 1
+            ),
+            $ua,
+            "data"
+        ),
+        true
+    );
+    
     if($json["zt"] == 1) {
         if(!empty($json["inf"])) { 
 	        $info["name"] = $json["inf"]; //文件名
